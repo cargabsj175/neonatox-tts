@@ -15,6 +15,9 @@ clonación de voz mediante GGML.
 - `meson` >= 1.0, `ninja`, `cmake` y un compilador de C/C++ con OpenMP.
 - `ffmpeg` (opcional, para transcodificar audios de referencia).
 - `xdg-open` para abrir carpetas desde la interfaz.
+- Solo para el backend Vulkan opcional (`-Dvulkan=true`): `vulkan-headers`,
+  `vulkan-loader`, `glslc` y `spirv-headers` (véase
+  [Backend Vulkan](#backend-vulkan-opcional)).
 
 Ejemplos de instalación de dependencias:
 
@@ -96,6 +99,60 @@ ejecutable instalado, en `PATH` o en el árbol de compilación local. Se pueden
 forzar rutas concretas con las variables de entorno `NEONATOX_TTS_BIN` y
 `NEONATOX_CODEC_BIN` (o los nombres antiguos `OMNIVOICE_TTS_BIN` y
 `OMNIVOICE_CODEC_BIN`).
+
+### Backend Vulkan (opcional)
+
+La opción de Meson `vulkan` (desactivada por defecto) compila `omnivoice.cpp`
+con el backend Vulkan:
+
+```sh
+meson setup build --prefix=/usr -Dvulkan=true
+meson compile -C build
+```
+
+Para activarla en un directorio ya configurado:
+
+```sh
+meson setup --reconfigure build -Dvulkan=true
+```
+
+Si Meson responde «Unknown option: "vulkan"» (pasa en directorios de
+compilación creados antes de existir `meson_options.txt`), ejecuta primero un
+reconfigure sin opciones y después el de arriba, o borra `build/` y vuelve a
+hacer `meson setup`.
+
+Requisitos adicionales en el sistema: cabeceras y cargador de Vulkan
+(`vulkan-headers` y `vulkan-loader`, que aportan `vulkan.h` y `libvulkan.so`),
+`glslc` (paquete `glslc` o `shaderc`) y `SPIRV-Headers` (`spirv-headers`);
+CMake los busca con `find_package(Vulkan COMPONENTS glslc)` y
+`find_package(SPIRV-Headers CONFIG REQUIRED)`.
+
+#### Parche para `glslc` 2026.3
+
+Con `glslc` 2026.3 la optimización SPIR-V (`-O`) falla en los shaders nuevos del
+backend Vulkan con errores como:
+
+```text
+shaderc: internal error: compilation succeeded but failed to optimize:
+Invalid capability operand: 5447   # CooperativeMatrixDecodeVectorNV (shaders _cm2)
+Invalid capability operand: 4229   # Float4EXT (mxfp4/nvfp4, shaders *_ocp)
+```
+
+El frontend de `glslc` sí acepta esas extensiones; solo su optimizador interno
+no reconoce las capacidades. Por eso `patches/ggml-vulkan-shaderc-noopt.patch`
+amplía la lista de shaders que se compilan sin `-O` (los sufijos `_cm2` y
+`_ocp`, igual que ya hacían `coopmat`, `bf16`, `rope` y `_dot2`) en
+`ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp`.
+
+`tools/build-omnivoice.sh` aplica el parche de forma temporal cuando compila
+con `--vulkan` (es decir, con `-Dvulkan=true` en Meson) y lo revierte al
+terminar, para no dejar cambios en el submódulo. Si el parche no puede
+aplicarse (por ejemplo, porque ya lo modificaste), el script avisa y falla;
+para dejarlo aplicado de forma permanente aplícalo a mano:
+
+```sh
+patch -d omnivoice.cpp/ggml -p1 < patches/ggml-vulkan-shaderc-noopt.patch
+```
 
 ## Uso
 

@@ -1,0 +1,6 @@
+option(
+  'vulkan',
+  type: 'boolean',
+  value: false,
+  description: 'Compilar omnivoice.cpp con el backend Vulkan (experimental; requiere Vulkan, glslc y SPIRV-Headers)',
+)

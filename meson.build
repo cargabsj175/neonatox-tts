@@ -15,19 +15,25 @@ app_id = 'io.github.cargabsj175.NeonatoxTts'
 datadir = get_option('datadir')
 bindir = get_option('bindir')
 
-# Compila omnivoice.cpp (solo CPU, ggml estático) con las opciones de CMake
-# acordadas y deja los dos ejecutables que usa la interfaz en el bindir.
+# Compila omnivoice.cpp (ggml estático) con las opciones de CMake acordadas y
+# deja los dos ejecutables que usa la interfaz en el bindir. Con -Dvulkan=true
+# se activa GGML_VULKAN y tools/build-omnivoice.sh aplica el parche de shaders.
+omnivoice_command = [
+  find_program('tools/build-omnivoice.sh'),
+  cmake,
+  meson.project_source_root() / 'omnivoice.cpp',
+  meson.current_build_dir() / 'omnivoice.cpp-build',
+  '@OUTPUT0@',
+  '@OUTPUT1@',
+]
+if get_option('vulkan')
+  omnivoice_command += ['--vulkan']
+endif
+
 omnivoice_build = custom_target(
   'omnivoice-binaries',
   output: ['omnivoice-tts', 'omnivoice-codec'],
-  command: [
-    find_program('tools/build-omnivoice.sh'),
-    cmake,
-    meson.project_source_root() / 'omnivoice.cpp',
-    meson.current_build_dir() / 'omnivoice.cpp-build',
-    '@OUTPUT0@',
-    '@OUTPUT1@',
-  ],
+  command: omnivoice_command,
   build_by_default: true,
   build_always_stale: true,
   install: true,
