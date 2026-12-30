@@ -45,6 +45,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import wave
+from datetime import datetime
 from pathlib import Path
 
 # En sesiones sin IBus ni bus de accesibilidad (at-spi) operativos, GTK puede
@@ -191,6 +192,26 @@ def slugify_voice_name(name: str) -> str:
     return slug or "voz"
 
 
+def sanitize_output_base(text: str) -> str:
+    """Limita el nombre base de salida a caracteres seguros para archivos."""
+    cleaned = re.sub(r"[^\w.-]+", "-", text.strip(), flags=re.UNICODE)
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-_.")
+    return cleaned or "neonatox-tts"
+
+
+def next_available_path(path: Path) -> Path:
+    """Devuelve path o, si ya existe, una variante con sufijo _2, _3, etc."""
+    if not path.exists():
+        return path
+    stem, suffix = path.stem, path.suffix
+    counter = 2
+    while True:
+        candidate = path.with_name(f"{stem}_{counter}{suffix}")
+        if not candidate.exists():
+            return candidate
+        counter += 1
+
+
 def build_ffmpeg_convert_cmd(ffmpeg: str, src: Path, dest: Path, with_progress: bool = False) -> list[str]:
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
     if with_progress:
@@ -230,6 +251,11 @@ MODES = [
     ("Diseño de voz", "design"),
     ("Clonación de voz", "clone"),
 ]
+MODE_SLUGS = {
+    "auto": "voz-automatica",
+    "design": "diseno-voz",
+    "clone": "clonacion-voz",
+}
 
 GENDERS = [
     ("Cualquiera", ""),
@@ -771,14 +797,23 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         self.format_row = self._make_combo("Formato de audio", FORMATS)
         group.add(self.format_row)
 
+        self.auto_output_row = Adw.SwitchRow()
+        self.auto_output_row.set_title("Nombres automáticos")
+        self.auto_output_row.set_subtitle(
+            "Añade modo de voz, fecha y hora; nunca sobrescribe audios existentes"
+        )
+        self.auto_output_row.set_active(True)
+        group.add(self.auto_output_row)
+
         self.output_row = Adw.EntryRow()
-        self.output_row.set_title("Archivo de salida")
+        self.output_row.set_title("Carpeta o archivo base")
         self.output_row.set_text(str(DEFAULT_OUTPUT))
         self.output_row.set_show_apply_button(False)
         self.output_row.add_suffix(
-            self._make_suffix_button("document-save-symbolic", "Elegir archivo de salida…", self._on_choose_output)
+            self._make_suffix_button("document-save-symbolic", "Elegir archivo o carpeta de salida…", self._on_choose_output)
         )
         group.add(self.output_row)
+        self._sync_output_row_mode()
 
         self.device_row = self._make_combo("Dispositivo", DEVICES)
         self.device_row.set_tooltip_text("Dispositivo de cómputo. «Automático» deja que omnivoice-tts elija el mejor disponible.")
@@ -1675,6 +1710,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         self.instruct_row.connect("changed", self._on_config_changed)
         self.ref_text_row.connect("changed", self._on_config_changed)
         self.format_row.connect("notify::selected", self._on_config_changed)
+        self.auto_output_row.connect("notify::active", self._on_auto_output_changed)
         self.output_row.connect("changed", self._on_config_changed)
         self.device_row.connect("notify::selected", self._on_config_changed)
         self.autoplay_row.connect("notify::active", self._on_config_changed)
@@ -1701,6 +1737,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             "ref_path": "",
             "ref_text": "",
             "format": "wav16",
+            "auto_output": True,
             "output": str(DEFAULT_OUTPUT),
             "device": "",
             "autoplay": True,
@@ -1730,7 +1767,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         ):
             if isinstance(data.get(key), str):
                 cfg[key] = data[key]
-        for key in ("autoplay", "no_denoise", "no_preprocess", "no_fa", "clamp_fp16"):
+        for key in ("autoplay", "auto_output", "no_denoise", "no_preprocess", "no_fa", "clamp_fp16"):
             if isinstance(data.get(key), bool):
                 cfg[key] = data[key]
         for key in ("seed", "steps"):
@@ -1772,6 +1809,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             "ref_path": str(self._ref_path) if self._ref_path else "",
             "ref_text": self.ref_text_row.get_text(),
             "format": combo_value(self.format_row, FORMATS),
+            "auto_output": bool(self.auto_output_row.get_active()),
             "output": self.output_row.get_text(),
             "device": combo_value(self.device_row, DEVICES),
             "autoplay": bool(self.autoplay_row.get_active()),
@@ -1837,6 +1875,8 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             self._sync_voice_selection()
 
             select_combo_by_value(self.format_row, FORMATS, cfg["format"])
+            self.auto_output_row.set_active(bool(cfg["auto_output"]))
+            self._sync_output_row_mode()
             self.output_row.set_text(cfg["output"])
             select_combo_by_value(self.device_row, DEVICES, cfg["device"])
             self.autoplay_row.set_active(cfg["autoplay"])
@@ -2003,13 +2043,66 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             "Texto plano (TXT)", initial, chosen,
         )
 
+    def _sync_output_row_mode(self):
+        auto = bool(self.auto_output_row.get_active())
+        self.output_row.set_title("Carpeta o archivo base" if auto else "Archivo de salida")
+        self.output_row.set_tooltip_text(
+            "Con nombres automáticos se añade el modo de voz, la fecha y la hora al nombre base; "
+            "si el archivo existe se añade un número para no sobrescribirlo."
+            if auto else
+            "Archivo exacto de salida; si ya existe se añade un número para no sobrescribirlo."
+        )
+
+    def _on_auto_output_changed(self, *_args):
+        self._sync_output_row_mode()
+        self._on_config_changed()
+
+    def _resolve_output_path(self) -> Path:
+        output_raw = self.output_row.get_text().strip()
+        if not output_raw:
+            raise ValueError("Indica la carpeta o el archivo de salida.")
+        path = resolve_project_path(output_raw)
+        if self.auto_output_row.get_active():
+            if path.is_dir() or output_raw.endswith(("/", "\\")):
+                out_dir = path
+                prefix = "neonatox-tts"
+            else:
+                out_dir = path.parent
+                prefix = sanitize_output_base(path.stem)
+                if prefix.casefold() in {"neonatox-tts", "omnivoice-tts"}:
+                    prefix = "neonatox-tts"
+            if out_dir.exists() and not out_dir.is_dir():
+                raise ValueError(f"La carpeta de salida no es un directorio: {out_dir}")
+            if not out_dir.is_dir():
+                raise ValueError(f"La carpeta de salida no existe: {out_dir}")
+            mode = combo_value(self.mode_row, MODES)
+            mode_slug = MODE_SLUGS.get(mode, "voz")
+            stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            candidate = out_dir / f"{prefix}_{mode_slug}_{stamp}.wav"
+            return next_available_path(candidate)
+
+        if path.exists() and path.is_dir():
+            raise ValueError(f"La salida es un directorio: {path}")
+        if not path.parent.is_dir():
+            raise ValueError(f"La carpeta de salida no existe: {path.parent}")
+        if path.suffix == "":
+            path = path.with_suffix(".wav")
+        return next_available_path(path)
+
     def _on_choose_output(self, *_):
-        current = resolve_project_path(self.output_row.get_text() or str(DEFAULT_OUTPUT))
+        raw = self.output_row.get_text().strip() or str(DEFAULT_OUTPUT)
+        current = resolve_project_path(raw)
+        auto = bool(self.auto_output_row.get_active())
         dialog = Gtk.FileDialog()
-        dialog.set_title("Guardar audio como")
+        dialog.set_title("Elegir carpeta o nombre base" if auto else "Guardar audio como")
         dialog.set_modal(True)
-        dialog.set_initial_name(current.name or "salida.wav")
-        folder = current.parent if current.parent.is_dir() else WORK_BASE
+        if current.is_dir():
+            folder = current
+            initial_name = f"neonatox-tts_{MODE_SLUGS.get(combo_value(self.mode_row, MODES), 'voz')}.wav"
+        else:
+            folder = current.parent if current.parent.is_dir() else WORK_BASE
+            initial_name = current.name or "neonatox-tts.wav"
+        dialog.set_initial_name(initial_name)
         dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
         store, default = self._file_filters(["*.wav", "*.WAV"], "Audio WAV")
         dialog.set_filters(store)
@@ -2073,16 +2166,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
                 "Abre Avanzado > Modelos y pulsa «Descargar…» o elige otro archivo."
             )
 
-        output_raw = self.output_row.get_text().strip()
-        if not output_raw:
-            raise ValueError("Indica el archivo de salida.")
-        output = resolve_project_path(output_raw)
-        if output.exists() and output.is_dir():
-            raise ValueError(f"La salida es un directorio: {output}")
-        if not output.parent.is_dir():
-            raise ValueError(f"La carpeta de salida no existe: {output.parent}")
-        if output.suffix == "":
-            output = output.with_suffix(".wav")
+        output = self._resolve_output_path()
 
         cmd: list[str] = [
             str(TTS_BIN),

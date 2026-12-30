@@ -109,6 +109,27 @@ También se puede ejecutar directamente desde el repositorio:
 ./neonatox-tts.py
 ```
 
+### Nombres de archivo de audio
+
+Por defecto está activa la opción **Nombres automáticos** en *Salida y cómputo*.
+El campo de salida se interpreta como carpeta o como nombre base (por ejemplo,
+`~/Música/neonatox-tts.wav`) y cada generación crea un archivo nuevo con el
+patrón:
+
+```
+<prefijo>_<modo>_<AAAA-MM-DD>_<HH-MM-SS>.wav
+```
+
+Los modos son `voz-automatica`, `diseno-voz` y `clonacion-voz`. Si el nombre
+resultante ya existe (por ejemplo, dos generaciones en el mismo segundo), se
+añade `_2`, `_3`, etc. Si se indica una carpeta existente como salida, el
+prefijo es `neonatox-tts`.
+
+Al desactivar **Nombres automáticos**, se usa la ruta exacta del campo de
+salida, pero tampoco se sobrescribe: si el archivo ya existe se añade un sufijo
+numérico antes de la extensión. La configuración guarda esta preferencia en la
+clave `auto_output`.
+
 ### Modelos
 
 Los modelos GGUF **no** se incluyen en el repositorio ni se instalan en el
