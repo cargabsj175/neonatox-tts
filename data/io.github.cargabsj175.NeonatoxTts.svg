@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="8" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1c1038"/>
+      <stop offset="1" stop-color="#0a1730"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="24" y1="28" x2="104" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.5" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+
+  <!-- Burbuja de voz con onda de audio -->
+  <path d="M42 27 H86 A17 17 0 0 1 103 44 V67 A17 17 0 0 1 86 84 H61 L37 103 L42 84 H42 A17 17 0 0 1 25 67 V44 A17 17 0 0 1 42 27 Z"
+        fill="#111c36" stroke="url(#neon)" stroke-width="6" stroke-linejoin="round"/>
+
+  <g fill="url(#neon)">
+    <rect x="41" y="54" width="6" height="16" rx="3"/>
+    <rect x="51" y="46" width="6" height="32" rx="3"/>
+    <rect x="61" y="40" width="6" height="44" rx="3"/>
+    <rect x="71" y="46" width="6" height="32" rx="3"/>
+    <rect x="81" y="54" width="6" height="16" rx="3"/>
+  </g>
+</svg>

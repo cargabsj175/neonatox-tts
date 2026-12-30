@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cargabsj175.NeonatoxTts</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Neonatox TTS</name>
+  <summary>Texto a voz local con omnivoice.cpp</summary>
+  <developer id="io.github.cargabsj175">
+    <name>Carlos Sánchez</name>
+  </developer>
+  <description>
+    <p>
+      Interfaz gráfica GTK4 y libadwaita para el motor local de texto a voz
+      omnivoice.cpp. Permite generar voz automática, diseñar una voz a partir
+      de características y clonar una voz desde un audio de referencia, todo
+      sin conexión una vez descargados los modelos GGUF.
+    </p>
+    <p>
+      Incluye biblioteca de voces guardadas, registro de actividad,
+      transcodificación de referencias con ffmpeg y descarga de modelos en la
+      carpeta de datos del usuario.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/ServeurpersoCom/omnivoice.cpp</url>
+  <launchable type="desktop-id">io.github.cargabsj175.NeonatoxTts.desktop</launchable>
+  <provides>
+    <binary>neonatox-tts</binary>
+  </provides>
+  <releases>
+    <release version="1.0.0" date="2026-12-30"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

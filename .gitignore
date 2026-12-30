@@ -1,0 +1,12 @@
+# Artefactos de compilación
+/build/
+/builddir/
+__pycache__/
+*.py[cod]
+
+# Modelos y audios de trabajo (no versionar)
+/models/
+*.gguf
+*.part
+/salida.wav
+/prueba.wav

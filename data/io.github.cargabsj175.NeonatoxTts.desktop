@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Neonatox TTS
+GenericName=Text to Speech
+Comment=Genera voz local con omnivoice.cpp: clonación, diseño y voz automática
+Exec=neonatox-tts
+Icon=io.github.cargabsj175.NeonatoxTts
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=TTS;voz;speech;text;audio;omnivoice;
+StartupNotify=true
+StartupWMClass=neonatox-tts
