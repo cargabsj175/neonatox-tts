@@ -1,0 +1,279 @@
+diff --git a/src/backend.h b/src/backend.h
+index 2b7dcc0..57c90d5 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -117,10 +117,13 @@ static bool backend_check_device(const char * name) {
+ // Initialize backends: the device named by device, or the best available
+ // one (CUDA, Metal, Vulkan...) when device is NULL, keep CPU as fallback.
+ // label: log prefix, e.g. "DiT", "VAE", "LM"
++// n_threads: CPU backend thread count; <= 0 picks backend_cpu_n_threads()
++// (physical cores). Only affects the CPU backend; with a GPU present the
++// CPU backend stays as scheduler fallback.
+ // Each call returns a fresh backend pair with its own memory pool.
+ // Returns a BackendPair with .backend == NULL when initialisation fails;
+ // the caller must check this before passing it to any pipeline_*_load.
+-static BackendPair backend_init(const char * label, const char * device) {
++static BackendPair backend_init(const char * label, const char * device, int n_threads) {
+     backend_load();
+ 
+     BackendPair bp = {};
+@@ -134,13 +137,13 @@ static BackendPair backend_init(const char * label, const char * device) {
+         return BackendPair{};
+     }
+     bool best_is_cpu = (strcmp(ggml_backend_name(bp.backend), "CPU") == 0);
+-    int  n_threads   = backend_cpu_n_threads();
++    int  cpu_threads = n_threads > 0 ? n_threads : backend_cpu_n_threads();
+     if (best_is_cpu) {
+         ggml_backend_free(bp.backend);
+-        bp.backend     = cpu_backend_new(n_threads);
++        bp.backend     = cpu_backend_new(cpu_threads);
+         bp.cpu_backend = bp.backend;
+     } else {
+-        bp.cpu_backend = cpu_backend_new(n_threads);
++        bp.cpu_backend = cpu_backend_new(cpu_threads);
+     }
+     if (!bp.cpu_backend) {
+         ov_log(OV_LOG_ERROR, "[Load] failed to init CPU backend");
+@@ -150,7 +153,7 @@ static BackendPair backend_init(const char * label, const char * device) {
+         return BackendPair{};
+     }
+     bp.has_gpu = !best_is_cpu;
+-    ov_log(OV_LOG_INFO, "[Load] %s backend: %s (CPU threads: %d)", label, ggml_backend_name(bp.backend), n_threads);
++    ov_log(OV_LOG_INFO, "[Load] %s backend: %s (CPU threads: %d)", label, ggml_backend_name(bp.backend), cpu_threads);
+     return bp;
+ }
+ 
+diff --git a/src/omnivoice.cpp b/src/omnivoice.cpp
+index 01b5409..b055175 100644
+--- a/src/omnivoice.cpp
++++ b/src/omnivoice.cpp
+@@ -180,6 +180,7 @@ void ov_init_default_params(struct ov_init_params * p) {
+     p->use_fa      = true;
+     p->clamp_fp16  = false;
+     p->device      = nullptr;
++    p->n_threads   = 0;
+ }
+ 
+ void ov_tts_default_params(struct ov_tts_params * p) {
+@@ -242,8 +243,10 @@ struct ov_context * ov_init(const struct ov_init_params * params) {
+     // GGUF handles, refcount-correct backend release).
+     try {
+         // The device field exists from ABI 4, an older struct takes the
+-        // best available device.
+-        ov->bp = backend_init("LM", params->abi_version >= 4 ? params->device : nullptr);
++        // best available device; n_threads exists from ABI 5, 0 (or an
++        // older struct) means the automatic physical-core count.
++        ov->bp = backend_init("LM", params->abi_version >= 4 ? params->device : nullptr,
++                              params->abi_version >= 5 ? params->n_threads : 0);
+         if (!ov->bp.backend) {
+             ov_throw("ov_init: backend_init failed (no GGML backend available)");
+         }
+diff --git a/src/omnivoice.h b/src/omnivoice.h
+index d0170eb..e289856 100644
+--- a/src/omnivoice.h
++++ b/src/omnivoice.h
+@@ -54,7 +54,7 @@ extern "C" {
+ // There is no separate semver triple. The runtime build identity is the
+ // git short hash + commit date string returned by ov_version(); for
+ // binding compat checks, OV_ABI_VERSION is the only number that matters.
+-#define OV_ABI_VERSION 4
++#define OV_ABI_VERSION 5
+ 
+ // Returns a static string of the form "<git-hash> (<date>)" identifying
+ // the exact commit this binary was built from. Safe to call from any
+@@ -106,8 +106,10 @@ struct ov_context;
+ // attention when a GPU backend is present; clamp_fp16 guards FP16
+ // matmul accumulation on sub-Ampere CUDA. device names the GGML device
+ // the handle runs on (CUDA0, Vulkan0, MTL0, CPU...), NULL selects the
+-// best available one (since ABI 4). abi_version stays first so a future
+-// struct growth keeps reading the version field at offset 0.
++// best available one (since ABI 4). n_threads sets the CPU backend thread
++// count, 0 picks the automatic physical-core count (since ABI 5).
++// abi_version stays first so a future struct growth keeps reading the
++// version field at offset 0.
+ struct ov_init_params {
+     int          abi_version;
+     const char * model_path;
+@@ -115,10 +117,12 @@ struct ov_init_params {
+     bool         use_fa;
+     bool         clamp_fp16;
+     const char * device;
++    int          n_threads;
+ };
+ 
+ // Initialise to the standard defaults: codec_path NULL (caller must set
+-// it for synthesis), use_fa true, clamp_fp16 false, device NULL.
++// it for synthesis), use_fa true, clamp_fp16 false, device NULL,
++// n_threads 0 (automatic).
+ OV_API void ov_init_default_params(struct ov_init_params * p);
+ 
+ // Allocate every module described by params. Returns NULL on any failure
+diff --git a/tests/abi-c.c b/tests/abi-c.c
+index 6f54895..133cbf6 100644
+--- a/tests/abi-c.c
++++ b/tests/abi-c.c
+@@ -73,6 +73,10 @@ int main(void) {
+         fprintf(stderr, "[Probe] init_params device default is not NULL\n");
+         return 1;
+     }
++    if (iparams.n_threads != 0) {
++        fprintf(stderr, "[Probe] init_params n_threads default is not 0 (automatic)\n");
++        return 1;
++    }
+ 
+     /* Touch every reference-pointer field, every callback typedef and
+      * every output struct field so the compiler validates the layout
+diff --git a/tools/omnivoice-codec.cpp b/tools/omnivoice-codec.cpp
+index caaca5f..6749ac0 100644
+--- a/tools/omnivoice-codec.cpp
++++ b/tools/omnivoice-codec.cpp
+@@ -43,6 +43,8 @@ static void print_usage(const char * prog) {
+             "Optional:\n"
+             "  --device <name>         Compute device: CUDA0, Vulkan0, MTL0, CPU...\n"
+             "                          (default: best available)\n"
++            "  --threads <n>           CPU backend threads (default: 0 = automatic,\n"
++            "                          one per physical core)\n"
+             "  --format <fmt>          WAV output format: wav16, wav24, wav32 (default: wav16)\n\n"
+             "Output is auto-named next to input : clip.wav -> clip.rvq, clip.rvq -> clip.wav.\n"
+             "Encode applies the TTS reference preprocessing (RMS auto-gain, silence trim,\n"
+@@ -80,6 +82,7 @@ int main_impl(int argc, char ** argv) {
+     const char * model_path = NULL;
+     const char * input_path = NULL;
+     const char * device     = NULL;
++    int          n_threads  = 0;
+     WavFormat    wav_fmt    = WAV_S16;
+ 
+     for (int i = 1; i < argc; i++) {
+@@ -89,6 +92,12 @@ int main_impl(int argc, char ** argv) {
+             input_path = argv[++i];
+         } else if (strcmp(argv[i], "--device") == 0 && i + 1 < argc) {
+             device = argv[++i];
++        } else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
++            n_threads = atoi(argv[++i]);
++            if (n_threads < 0) {
++                fprintf(stderr, "[CLI] ERROR: --threads must be >= 0 (0 = automatic)\n");
++                return 1;
++            }
+         } else if (strcmp(argv[i], "--format") == 0 && i + 1 < argc) {
+             if (!audio_parse_format(argv[++i], wav_fmt)) {
+                 fprintf(stderr, "[CLI] ERROR: unknown format: %s\n", argv[i]);
+@@ -118,7 +127,7 @@ int main_impl(int argc, char ** argv) {
+ 
+     const std::string out_str = (mode == 1) ? swap_ext(input_path, ".rvq") : swap_ext(input_path, ".wav");
+ 
+-    BackendPair bp = backend_init("Codec", device);
++    BackendPair bp = backend_init("Codec", device, n_threads);
+     if (!bp.backend) {
+         return 1;
+     }
+diff --git a/tools/omnivoice-tts.cpp b/tools/omnivoice-tts.cpp
+index 838ba3b..0c8a12f 100644
+--- a/tools/omnivoice-tts.cpp
++++ b/tools/omnivoice-tts.cpp
+@@ -64,6 +64,8 @@ static void print_usage(const char * prog) {
+             "Optional:\n"
+             "  --device <name>         Compute device: CUDA0, Vulkan0, MTL0, CPU...\n"
+             "                          (default: best available)\n"
++            "  --threads <n>           CPU backend threads (default: 0 = automatic,\n"
++            "                          one per physical core)\n"
+             "  --format <fmt>          WAV output format: wav16, wav24, wav32 (default: wav16)\n"
+             "  --lang <str>            Language label (default 'None')\n"
+             "  --instruct <str>        Style instruction (default 'None')\n"
+@@ -375,6 +377,7 @@ static int run_srt_dub(ov_context *                 ov,
+ static int run_tts_via_ov(const char * model_path,
+                           const char * codec_path,
+                           const char * device,
++                          int          n_threads,
+                           bool         use_fa,
+                           bool         clamp_fp16,
+                           const char * ref_wav_path,
+@@ -401,6 +404,7 @@ static int run_tts_via_ov(const char * model_path,
+     iparams.use_fa     = use_fa;
+     iparams.clamp_fp16 = clamp_fp16;
+     iparams.device     = device;
++    iparams.n_threads  = n_threads;
+ 
+     ov_context * ov = ov_init(&iparams);
+     if (!ov) {
+@@ -674,6 +678,7 @@ static int main_impl(int argc, char ** argv) {
+     const char * model_path             = NULL;
+     const char * codec_path             = NULL;
+     const char * device                 = NULL;
++    int          n_threads              = 0;
+     const char * llm_test_in            = NULL;
+     bool         maskgit_test_mode      = false;
+     const char * prompt_lang            = NULL;
+@@ -704,6 +709,12 @@ static int main_impl(int argc, char ** argv) {
+             codec_path = argv[++i];
+         } else if (strcmp(argv[i], "--device") == 0 && i + 1 < argc) {
+             device = argv[++i];
++        } else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
++            n_threads = atoi(argv[++i]);
++            if (n_threads < 0) {
++                fprintf(stderr, "[CLI] ERROR: --threads must be >= 0 (0 = automatic)\n");
++                return 1;
++            }
+         } else if (strcmp(argv[i], "--no-fa") == 0) {
+             use_fa = false;
+         } else if (strcmp(argv[i], "--clamp-fp16") == 0) {
+@@ -823,13 +834,13 @@ static int main_impl(int argc, char ** argv) {
+     // TTS mode runs through the OmniVoice handle. Debug modes (--llm-test,
+     // --maskgit-test) keep their lower-level init flow below.
+     if (tts_mode) {
+-        return run_tts_via_ov(model_path, codec_path, device, use_fa, clamp_fp16, ref_wav_path, ref_rvq_path,
+-                              ref_text_path, prompt_lang, prompt_instruct, prompt_duration_sec, prompt_denoise,
+-                              preprocess_prompt, chunk_duration_sec, chunk_threshold_sec, stream_by_line, srt_path,
+-                              mg_steps, seed_resolved, dump_dir, output_path, wav_fmt);
++        return run_tts_via_ov(model_path, codec_path, device, n_threads, use_fa, clamp_fp16, ref_wav_path,
++                              ref_rvq_path, ref_text_path, prompt_lang, prompt_instruct, prompt_duration_sec,
++                              prompt_denoise, preprocess_prompt, chunk_duration_sec, chunk_threshold_sec,
++                              stream_by_line, srt_path, mg_steps, seed_resolved, dump_dir, output_path, wav_fmt);
+     }
+ 
+-    BackendPair bp = backend_init("LM", device);
++    BackendPair bp = backend_init("LM", device, n_threads);
+     if (!bp.backend) {
+         return 1;
+     }
+diff --git a/tools/tts-server.cpp b/tools/tts-server.cpp
+index cf903d0..db80ba7 100644
+--- a/tools/tts-server.cpp
++++ b/tools/tts-server.cpp
+@@ -51,6 +51,8 @@ static void print_usage(const char * prog) {
+             "Optional:\n"
+             "  --device <name>         Compute device: CUDA0, Vulkan0, MTL0, CPU...\n"
+             "                          (default: best available)\n"
++            "  --threads <n>           CPU backend threads (default: 0 = automatic,\n"
++            "                          one per physical core)\n"
+             "  --host <ip>             Listen address (default: 127.0.0.1)\n"
+             "  --port <n>              Listen port (default: 8080)\n"
+             "  --lang <str>            Language label when a request omits one (default 'None')\n"
+@@ -70,6 +72,7 @@ int main(int argc, char ** argv) {
+     const char *  model_path = NULL;
+     const char *  codec_path = NULL;
+     const char *  device     = NULL;
++    int           n_threads  = 0;
+     std::string   lang       = "None";
+     server_config cfg;
+     bool          use_fa     = true;
+@@ -83,6 +86,12 @@ int main(int argc, char ** argv) {
+             codec_path = argv[++i];
+         } else if (!std::strcmp(arg, "--device") && i + 1 < argc) {
+             device = argv[++i];
++        } else if (!std::strcmp(arg, "--threads") && i + 1 < argc) {
++            n_threads = std::atoi(argv[++i]);
++            if (n_threads < 0) {
++                fprintf(stderr, "[Server] ERROR: --threads must be >= 0 (0 = automatic)\n");
++                return 1;
++            }
+         } else if (!std::strcmp(arg, "--host") && i + 1 < argc) {
+             cfg.host = argv[++i];
+         } else if (!std::strcmp(arg, "--port") && i + 1 < argc) {
+@@ -115,6 +124,7 @@ int main(int argc, char ** argv) {
+     iparams.use_fa     = use_fa;
+     iparams.clamp_fp16 = clamp_fp16;
+     iparams.device     = device;
++    iparams.n_threads  = n_threads;
+ 
+     struct ov_context * ov = ov_init(&iparams);
+     if (!ov) {

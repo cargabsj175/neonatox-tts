@@ -819,6 +819,13 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         self.device_row.set_tooltip_text("Dispositivo de cómputo. «Automático» deja que omnivoice-tts elija el mejor disponible.")
         group.add(self.device_row)
 
+        self.threads_row = self._make_spin(
+            "Hilos de CPU", 0, 0, 128, 1, 0,
+            "Hilos del backend de CPU. 0 = automático (un hilo por núcleo físico). "
+            "Solo afecta cuando el cómputo recae en la CPU.",
+        )
+        group.add(self.threads_row)
+
         self.autoplay_row = Adw.SwitchRow()
         self.autoplay_row.set_title("Reproducir al terminar")
         self.autoplay_row.set_subtitle("Reproduce automáticamente el WAV generado")
@@ -1402,9 +1409,11 @@ class NeonatoxWindow(Adw.ApplicationWindow):
                 if self._voice_cancel:
                     raise RuntimeError("__cancel__")
                 GLib.idle_add(self._voice_phase, "Codificando voz…", f"{name} · omnivoice-codec → RVQ")
-                rc, out = self._run_voice_cmd(
-                    [str(CODEC_BIN), "--model", str(codec), "-i", str(temp_wav)]
-                )
+                codec_cmd = [str(CODEC_BIN), "--model", str(codec), "-i", str(temp_wav)]
+                threads = int(round(self.threads_row.get_value()))
+                if threads > 0:
+                    codec_cmd += ["--threads", str(threads)]
+                rc, out = self._run_voice_cmd(codec_cmd)
                 if self._voice_cancel:
                     raise RuntimeError("__cancel__")
                 if rc != 0 or not temp_rvq.is_file():
@@ -1717,6 +1726,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         for row in (
             self.seed_row, self.steps_row, self.duration_row,
             self.chunk_duration_row, self.chunk_threshold_row,
+            self.threads_row,
         ):
             row.connect("notify::value", self._on_config_changed)
         for row in (
@@ -1740,6 +1750,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             "auto_output": True,
             "output": str(DEFAULT_OUTPUT),
             "device": "",
+            "cpu_threads": 0,
             "autoplay": True,
             "seed": -1,
             "steps": 32,
@@ -1770,7 +1781,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         for key in ("autoplay", "auto_output", "no_denoise", "no_preprocess", "no_fa", "clamp_fp16"):
             if isinstance(data.get(key), bool):
                 cfg[key] = data[key]
-        for key in ("seed", "steps"):
+        for key in ("seed", "steps", "cpu_threads"):
             value = data.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
                 cfg[key] = int(round(value))
@@ -1812,6 +1823,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             "auto_output": bool(self.auto_output_row.get_active()),
             "output": self.output_row.get_text(),
             "device": combo_value(self.device_row, DEVICES),
+            "cpu_threads": int(round(self.threads_row.get_value())),
             "autoplay": bool(self.autoplay_row.get_active()),
             "seed": int(round(self.seed_row.get_value())),
             "steps": int(round(self.steps_row.get_value())),
@@ -1879,6 +1891,7 @@ class NeonatoxWindow(Adw.ApplicationWindow):
             self._sync_output_row_mode()
             self.output_row.set_text(cfg["output"])
             select_combo_by_value(self.device_row, DEVICES, cfg["device"])
+            self.threads_row.set_value(cfg["cpu_threads"])
             self.autoplay_row.set_active(cfg["autoplay"])
 
             self.seed_row.set_value(cfg["seed"])
@@ -2182,6 +2195,10 @@ class NeonatoxWindow(Adw.ApplicationWindow):
         device = combo_value(self.device_row, DEVICES)
         if device:
             cmd += ["--device", device]
+
+        threads = int(round(self.threads_row.get_value()))
+        if threads > 0:
+            cmd += ["--threads", str(threads)]
 
         mode = combo_value(self.mode_row, MODES)
         if mode == "design":

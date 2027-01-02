@@ -154,6 +154,26 @@ para dejarlo aplicado de forma permanente aplícalo a mano:
 patch -d omnivoice.cpp/ggml -p1 < patches/ggml-vulkan-shaderc-noopt.patch
 ```
 
+### Parche de hilos de CPU (`--threads`)
+
+`omnivoice.cpp` no permite elegir por sí solo el número de hilos de CPU:
+usa una heurística automática (un hilo por núcleo físico). El parche
+`patches/omnivoice-cpu-threads.patch` añade la opción `--threads <n>` a
+`omnivoice-tts`, `omnivoice-codec` y `tts-server` (`0` = automático), más
+el campo `n_threads` en la ABI pública (`ov_init_params`, ABI 5). Es el
+que usa la fila **«Hilos de CPU»** de *Salida y cómputo* en la interfaz.
+
+`tools/build-omnivoice.sh` aplica el parche de forma temporal en **toda**
+compilación, con o sin Vulkan, y lo revierte al terminar, para no dejar
+cambios en el submódulo (igual que el parche de shaders de Vulkan). Si no
+puede aplicarse (por ejemplo, porque actualizaste el submódulo y cambió el
+contexto), el script avisa y falla; para dejarlo aplicado de forma
+permanente:
+
+```sh
+patch -d omnivoice.cpp -p1 < patches/omnivoice-cpu-threads.patch
+```
+
 ## Uso
 
 ```sh

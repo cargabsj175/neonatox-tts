@@ -1,7 +1,9 @@
 #!/bin/sh
 # Compila los binarios de omnivoice.cpp (CPU por defecto, ggml enlazado
 # estáticamente) y los copia a las rutas de salida indicadas por Meson.
-# Con --vulkan activa GGML_VULKAN y aplica temporalmente el parche de shaders.
+# Aplica temporalmente parches al submódulo y los revierte al terminar:
+#   - omnivoice-cpu-threads.patch: siempre (añade --threads a las tools).
+#   - ggml-vulkan-shaderc-noopt.patch: solo con --vulkan (shaders de ggml).
 set -eu
 
 if [ "$#" -lt 5 ]; then
@@ -34,39 +36,60 @@ if [ ! -f "$source_dir/CMakeLists.txt" ]; then
     exit 1
 fi
 
-patch_applied=0
-patch_file=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/patches/ggml-vulkan-shaderc-noopt.patch
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 ggml_dir="$source_dir/ggml"
 patch_opts="-p1 -t --no-backup-if-mismatch -F0"
 
+# Lista (una por línea, "fichero:destino") de parches aplicados en esta
+# ejecución; cleanup() los revierte al salir.
+applied_patches=""
+
 cleanup() {
-    if [ "$patch_applied" -eq 1 ]; then
-        if ! patch -d "$ggml_dir" $patch_opts -R --silent < "$patch_file"; then
-            echo "Aviso: no se pudo revertir el parche de Vulkan en $ggml_dir" >&2
+    [ -n "$applied_patches" ] || return 0
+    printf '%s\n' "$applied_patches" | while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        patch_file=${entry%:*}
+        target_dir=${entry#*:}
+        if ! patch -d "$target_dir" $patch_opts -R --silent < "$patch_file"; then
+            echo "Aviso: no se pudo revertir el parche $patch_file en $target_dir" >&2
         fi
-        patch_applied=0
-    fi
+    done
 }
 trap cleanup EXIT
 
-if [ "$vulkan" -eq 1 ]; then
-    if [ ! -f "$patch_file" ]; then
-        echo "No se encontró el parche de Vulkan: $patch_file" >&2
+# apply_submodule_patch <fichero-parche> <directorio-destino> <nombre>
+# Aplica el parche con -p1 en el directorio destino. Si ya estaba aplicado
+# no se registra (cleanup no revierte cambios ajenos a esta ejecución).
+apply_submodule_patch() {
+    pf="$1"
+    td="$2"
+    name="$3"
+    if [ ! -f "$pf" ]; then
+        echo "No se encontró el parche $name: $pf" >&2
         exit 1
     fi
+    if patch -d "$td" $patch_opts --dry-run --silent < "$pf"; then
+        patch -d "$td" $patch_opts --silent < "$pf"
+        applied_patches="$applied_patches$pf:$td
+"
+    elif patch -d "$td" $patch_opts -R --dry-run --silent < "$pf"; then
+        echo "El parche $name ya estaba aplicado en $td"
+    else
+        echo "No se pudo aplicar el parche $name ($pf); ¿modificaste $td?" >&2
+        exit 1
+    fi
+}
+
+# Parche de hilos de CPU (--threads): lo usa la fila «Hilos de CPU» de la
+# GUI, así que se aplica en toda compilación, con o sin Vulkan.
+apply_submodule_patch "$repo_root/patches/omnivoice-cpu-threads.patch" "$source_dir" "de hilos de CPU"
+
+if [ "$vulkan" -eq 1 ]; then
     if [ ! -f "$ggml_dir/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp" ]; then
         echo "No se encontró el submódulo ggml en $ggml_dir (¿falta git submodule update --init --recursive?)" >&2
         exit 1
     fi
-    if patch -d "$ggml_dir" $patch_opts --dry-run --silent < "$patch_file"; then
-        patch -d "$ggml_dir" $patch_opts --silent < "$patch_file"
-        patch_applied=1
-    elif patch -d "$ggml_dir" $patch_opts -R --dry-run --silent < "$patch_file"; then
-        echo "El parche de Vulkan ya estaba aplicado en $ggml_dir"
-    else
-        echo "No se pudo aplicar el parche de Vulkan ($patch_file); ¿modificaste $ggml_dir?" >&2
-        exit 1
-    fi
+    apply_submodule_patch "$repo_root/patches/ggml-vulkan-shaderc-noopt.patch" "$ggml_dir" "de Vulkan"
 fi
 
 mkdir -p "$cmake_build_dir"
