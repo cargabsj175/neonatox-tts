@@ -174,6 +174,31 @@ permanente:
 patch -d omnivoice.cpp -p1 < patches/omnivoice-cpu-threads.patch
 ```
 
+#### ¿Cuántos hilos conviene usar?
+
+Con `0` (automático) se usa un hilo por núcleo físico (hilos lógicos / 2).
+Subir de ahí suele aportar poco: los hiperhilos **comparten** las unidades
+SIMD del mismo núcleo y la carga pesada (los GEMM de MaskGIT) está
+limitada por cómputo, no por espera de memoria, así que dos hilos por
+núcleo no duplican el rendimiento.
+
+Medición de referencia en una Intel Xeon E5-2670 (8 núcleos / 16 hilos,
+sin AVX2) con `omnivoice-base-Q8_0`, fase `Generate` de MaskGIT y la
+misma semilla:
+
+| `--threads` | Tiempo de generación |
+| --- | --- |
+| 4 | ~34.9 s |
+| 8 (automático) | ~18.0 s |
+| 12 | ~17.3 s |
+| 16 | ~16.9–18.4 s |
+
+8 y 16 hilos quedan dentro del ruido (±3 %) entre pasadas; 4 es
+claramente peor (~2× más lento). Recomendación: dejar `0` (automático),
+que rinde igual que 16 con la mitad de hilos compitiendo. Con el backend
+Vulkan la elección apenas importa, porque los hilos solo afectan al
+respaldo de CPU para las ops que la GPU no delega.
+
 ## Uso
 
 ```sh
